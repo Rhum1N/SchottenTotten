@@ -5,7 +5,7 @@ from itertools import combinations
 
 import numpy as np
 
-from .cards import FORMATION_SIZE, HAND_SIZE, N_STONES, formation_strength
+from .cards import FORMATION_SIZE, HAND_SIZE, N_CARDS, N_STONES, formation_strength
 from .state import GameState
 
 # Action encoding: a single int in [0, N_STONES * HAND_SIZE).
@@ -42,9 +42,38 @@ def legal_action_mask(state: GameState) -> np.ndarray:
 def step(state: GameState, action: int) -> None:
     """Apply an action in place: place card → auto-claim → draw → swap player.
 
+    Order of effects, in case it ever matters: the played card is committed and
+    `completed_at` stamped before `auto_claim` runs, and the draw happens after
+    `auto_claim` so the to-be-drawn card is still in the opponent's candidate
+    pool when claimability is checked. The turn counter increments at the end
+    of the step (so `completed_at` records the turn during which the formation
+    was completed).
+
     Raises ValueError if the action is illegal.
     """
-    ...
+    if not legal_action_mask(state)[action]:
+        raise ValueError(f"illegal action {action} for current state")
+
+    stone_idx, hand_slot = decode_action(action)
+    p = state.current_player
+
+    slot_to_fill = int(state.stone_fill[stone_idx, p])
+    state.stones[stone_idx, p, slot_to_fill] = state.hands[p, hand_slot]
+    state.stone_fill[stone_idx, p] = slot_to_fill + 1
+    if slot_to_fill + 1 == FORMATION_SIZE:
+        state.completed_at[stone_idx, p] = state.turn
+
+    # Empty the hand slot. If the deck has cards, the draw below refills it.
+    state.hands[p, hand_slot] = -1
+
+    auto_claim(state)
+
+    if state.deck_ptr < N_CARDS:
+        state.hands[p, hand_slot] = state.deck[state.deck_ptr]
+        state.deck_ptr += 1
+
+    state.turn += 1
+    state.current_player = 1 - p
 
 
 def can_claim(state: GameState, stone_idx: int, player: int) -> bool:
@@ -120,8 +149,18 @@ def can_claim(state: GameState, stone_idx: int, player: int) -> bool:
 
 
 def auto_claim(state: GameState) -> None:
-    """Claim every stone the current player can legally claim, in stone-index order."""
-    ...
+    """Claim every stone the current player can legally claim, in stone-index order.
+
+    Broad re-check: scans every stone, not just the one we played to, because a
+    card placed (or drawn) elsewhere shrinks the opponent's candidate pool and
+    can newly make a previous completion claimable. `can_claim` already handles
+    the "stone is already claimed" / "our side is incomplete" early returns, so
+    we just iterate.
+    """
+    p = state.current_player
+    for stone_idx in range(N_STONES):
+        if can_claim(state, stone_idx, p):
+            state.claimed[stone_idx] = p
 
 
 def is_terminal(state: GameState) -> bool:

@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from schotten_totten.game.cards import FORMATION_SIZE, HAND_SIZE, N_CARDS, N_STONES
 from schotten_totten.game.rules import (
     N_ACTIONS,
+    auto_claim,
     can_claim,
     decode_action,
     encode_action,
     legal_action_mask,
+    step,
 )
 from schotten_totten.game.state import GameState
 
@@ -236,3 +239,113 @@ def test_can_claim_strong_formation_beats_any_completion():
     # which is type 3 vs our type 4 — we still beat them.
     _set_pool(s, deck_cards=[(1, 9), (2, 9), (3, 9), (4, 9), (5, 9)])
     assert can_claim(s, 0, 0)
+
+
+# --- step + auto_claim ------------------------------------------------------
+
+def test_step_places_card_and_advances_turn():
+    s = _empty_state()
+    s.hands[0, 0] = [3, 5]
+    s.deck[N_CARDS - 1] = [4, 7]
+    s.deck_ptr = N_CARDS - 1
+
+    step(s, encode_action(2, 0))
+
+    assert tuple(s.stones[2, 0, 0]) == (3, 5)
+    assert s.stone_fill[2, 0] == 1
+    assert s.completed_at[2, 0] == -1
+    # Drew the next deck card into the freshly emptied hand slot.
+    assert tuple(s.hands[0, 0]) == (4, 7)
+    assert s.deck_ptr == N_CARDS
+    assert s.turn == 1
+    assert s.current_player == 1
+
+
+def test_step_completing_formation_stamps_completed_at():
+    s = _empty_state()
+    s.stones[2, 0, 0] = [0, 7]
+    s.stones[2, 0, 1] = [0, 8]
+    s.stone_fill[2, 0] = 2
+    s.hands[0, 0] = [0, 9]
+    s.turn = 4
+
+    step(s, encode_action(2, 0))
+
+    assert s.stone_fill[2, 0] == FORMATION_SIZE
+    assert s.completed_at[2, 0] == 4
+
+
+def test_step_with_empty_deck_does_not_draw():
+    s = _empty_state()
+    s.hands[0, 0] = [3, 5]
+    # deck_ptr = N_CARDS by default — deck empty.
+
+    step(s, encode_action(2, 0))
+
+    assert tuple(s.hands[0, 0]) == (-1, -1)
+    assert s.deck_ptr == N_CARDS
+
+
+def test_step_raises_on_claimed_stone():
+    s = _empty_state()
+    s.hands[0, 0] = [3, 5]
+    s.claimed[2] = 1
+    with pytest.raises(ValueError):
+        step(s, encode_action(2, 0))
+
+
+def test_step_raises_on_full_own_side():
+    s = _empty_state()
+    s.hands[0, 0] = [3, 5]
+    s.stone_fill[2, 0] = FORMATION_SIZE
+    with pytest.raises(ValueError):
+        step(s, encode_action(2, 0))
+
+
+def test_step_raises_on_empty_hand_slot():
+    s = _empty_state()
+    # hand[0, 0] is sentinel by default.
+    with pytest.raises(ValueError):
+        step(s, encode_action(2, 0))
+
+
+def test_step_auto_claims_completed_winning_formation():
+    # Player 0 places the third card of a wedge with a tiny opp pool — auto-claim wins.
+    s = _empty_state()
+    s.stones[2, 0, 0] = [0, 7]
+    s.stones[2, 0, 1] = [0, 8]
+    s.stone_fill[2, 0] = 2
+    s.hands[0, 0] = [0, 9]
+
+    step(s, encode_action(2, 0))
+
+    assert s.claimed[2] == 0
+
+
+def test_step_does_not_claim_incomplete_formation():
+    s = _empty_state()
+    s.hands[0, 0] = [0, 5]
+    step(s, encode_action(2, 0))
+    assert s.claimed[2] == -1
+
+
+def test_auto_claim_scans_all_stones_not_just_recent():
+    # Stone 0 holds an already-claimable PHALANX of 1s (pool empty), but claimed[0] == -1.
+    # Playing on stone 5 should still trigger the claim on stone 0.
+    s = _empty_state()
+    _place(s, 0, 0, [(0, 1), (1, 1), (2, 1)], turn_completed=0)
+    s.hands[0, 0] = [3, 5]
+
+    step(s, encode_action(5, 0))
+
+    assert s.claimed[0] == 0
+    assert s.claimed[5] == -1  # only 1 card placed there
+
+
+def test_auto_claim_directly_claims_for_current_player():
+    # auto_claim respects current_player, not just player 0.
+    s = _empty_state()
+    _place(s, 4, 1, [(0, 7), (0, 8), (0, 9)], turn_completed=3)  # opp WEDGE
+    s.current_player = 1
+    auto_claim(s)
+    assert s.claimed[4] == 1
