@@ -3,26 +3,38 @@ from __future__ import annotations
 
 import numpy as np
 
-from .cards import HAND_SIZE, N_STONES
+from .cards import FORMATION_SIZE, HAND_SIZE, N_STONES
 from .state import GameState
 
-# Action encoding: a single int in [0, HAND_SIZE * N_STONES).
-#   action = hand_slot * N_STONES + stone_idx
-N_ACTIONS = HAND_SIZE * N_STONES
+# Action encoding: a single int in [0, N_STONES * HAND_SIZE).
+#   action = stone_idx * HAND_SIZE + hand_slot
+# Stone-major layout so a fixed stone is a contiguous slice — friendly to a
+# (N_STONES, HAND_SIZE) policy head and to "mask out one stone" operations.
+N_ACTIONS = N_STONES * HAND_SIZE
 
 
-def encode_action(hand_slot: int, stone_idx: int) -> int:
-    ...
+def encode_action(stone_idx: int, hand_slot: int) -> int:
+    return stone_idx * HAND_SIZE + hand_slot
 
 
 def decode_action(action: int) -> tuple[int, int]:
-    """Return (hand_slot, stone_idx)."""
-    ...
+    """Return (stone_idx, hand_slot)."""
+    stone_idx, hand_slot = divmod(action, HAND_SIZE)
+    return stone_idx, hand_slot
 
 
 def legal_action_mask(state: GameState) -> np.ndarray:
-    """Boolean mask of shape (N_ACTIONS,). True where the current player may play."""
-    ...
+    """Boolean mask of shape (N_ACTIONS,). True where the current player may play.
+
+    An action (stone_idx, hand_slot) is legal iff:
+      * the stone is unclaimed,
+      * the current player's side of that stone has a free slot,
+      * the hand slot holds a card (not the empty sentinel).
+    """
+    p = state.current_player
+    stone_ok = (state.claimed == -1) & (state.stone_fill[:, p] < FORMATION_SIZE)  # (N_STONES,)
+    hand_ok = state.hands[p, :, 0] != -1                                          # (HAND_SIZE,)
+    return (stone_ok[:, None] & hand_ok[None, :]).ravel()
 
 
 def step(state: GameState, action: int) -> None:

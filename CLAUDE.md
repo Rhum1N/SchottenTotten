@@ -41,8 +41,8 @@ These are the working defaults. If a better idea comes up, change them.
 
 - **State storage** — mutable `GameState` dataclass backed by numpy arrays. Cloning is `np.copy` per array. We chose this over immutable / pure-Python objects because RL self-play wants cheap state copies.
 - **Card representation** — each card is `(color, value)` int8 pair (color ∈ [0,5], value ∈ [1,9]). We picked tuples over a single int 0–53 because they print readably during debugging. Empty slots are sentinel `(-1,-1)`.
-- **Action space** — single int in `[0, HAND_SIZE * N_STONES)` = 54, decoded as `(hand_slot, stone_idx)`. Hands are kept in **fixed slots** (empties = sentinel) so that the action index is stable across plays.
-- **Auto-claim** — `step()` automatically claims every stone the active player can claim, in stone-index order. There is no explicit claim action and the action space stays small. If a strategic reason to delay a claim ever shows up, we'd revisit.
+- **Action space** — single int in `[0, N_STONES * HAND_SIZE)` = 54, decoded as `(stone_idx, hand_slot)` via `divmod(action, HAND_SIZE)`. Stone-major so a fixed stone is a contiguous slice and the mask reshapes cleanly to `(N_STONES, HAND_SIZE)` for a 2D policy head. Hands are kept in **fixed slots** (empties = sentinel) so the action index is stable across plays.
+- **Auto-claim** — after each play, `step()` re-checks **every** unclaimed stone where the active player has a complete formation, and claims those that pass `can_claim`, in stone-index order. We re-check broadly (not just the stone we played to) because a card placed elsewhere shrinks the opponent's candidate pool and can newly make a previous completion claimable. There is no explicit claim action and the action space stays small. If a strategic reason to delay a claim ever shows up, we'd revisit.
 - **Imperfect info from day one** — `GameState` (ground truth) is separate from `Observation` (what one player sees: own hand, public board, hand/deck *sizes* only for opponent/deck). Even before any RL code lands, agents should consume `Observation`, not `GameState`.
 - **Pre-shuffled deck + draw pointer** — the deck is shuffled once at `new_game()` and consumed with an int pointer. Replaying a game from a seed is then deterministic.
 - **Completion timestamp** — `GameState.completed_at` is a `(N_STONES, N_PLAYERS) int16` recording the turn index at which each side first reached 3 cards (`-1` if not yet). Used for the "first to complete" tie-break in claims.
@@ -67,5 +67,6 @@ There's no packaging / `pyproject.toml` yet — running pytest from the repo roo
 ## Open questions to revisit later
 
 - **Claim optimization**: brute-force is fine until RL self-play is running. The smart version walks formation types top-down against the candidate pool.
+- **Auto-claim narrowing**: the broad re-check on every `step()` is correct but redundant. Most claim opportunities open at the moment we complete a formation; the rest open only when an opponent-relevant card leaves the candidate pool (i.e. is drawn or played). A cheaper variant tracks which stones are "claim-pending" (own side complete, not yet claimable) and re-tests only those after the candidate pool changes. Worth doing once self-play makes step latency matter.
 - **RNG cloning**: if/when we run parallel rollouts (MCTS, vector envs), `clone()` will need a `spawn()`-style RNG so branches don't share a stream.
 - **Tactic cards**: out of scope for now; the action-encoding and observation shapes will need rethinking if we ever add them.
