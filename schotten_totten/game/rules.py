@@ -163,6 +163,18 @@ def auto_claim(state: GameState) -> None:
             state.claimed[stone_idx] = p
 
 
+def skip_turn(state: GameState) -> None:
+    """Pass the current player's turn when they have no legal moves.
+
+    Still runs auto_claim so the stuck player can claim any stones they've
+    already completed and that are provably won. Then advances the turn counter
+    and swaps to the other player.
+    """
+    auto_claim(state)
+    state.turn += 1
+    state.current_player = 1 - state.current_player
+
+
 def winner(state: GameState) -> int:
     """Return 0 or 1 if a player has won, else -1.
 

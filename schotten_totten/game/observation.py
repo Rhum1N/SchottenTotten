@@ -33,4 +33,19 @@ class Observation:
 
 def observe(state: GameState, player: int) -> Observation:
     """Project the full state to the information set visible to `player`."""
-    ...
+    opp = 1 - player
+    opp_hand = state.hands[opp]
+    opp_hand_size = int((opp_hand[:, 0] != -1).sum())
+    deck_size = int(state.deck.shape[0] - state.deck_ptr)
+
+    return Observation(
+        own_hand=state.hands[player].copy(),
+        opp_hand_size=opp_hand_size,
+        deck_size=deck_size,
+        stones=state.stones.copy(),
+        stone_fill=state.stone_fill.copy(),
+        completed_at=state.completed_at.copy(),
+        claimed=state.claimed.copy(),
+        current_player=state.current_player,
+        turn=state.turn,
+    )
