@@ -5,7 +5,7 @@ from itertools import combinations
 
 import numpy as np
 
-from .cards import FORMATION_SIZE, HAND_SIZE, N_CARDS, N_STONES, formation_strength
+from .cards import FORMATION_SIZE, HAND_SIZE, N_CARDS, N_PLAYERS, N_STONES, formation_strength
 from .state import GameState
 
 # Action encoding: a single int in [0, N_STONES * HAND_SIZE).
@@ -163,11 +163,22 @@ def auto_claim(state: GameState) -> None:
             state.claimed[stone_idx] = p
 
 
-def is_terminal(state: GameState) -> bool:
-    """True iff some player has 5 stones total or 3 adjacent stones."""
-    ...
-
-
 def winner(state: GameState) -> int:
-    """Return 0 or 1 if the game is over with a winner, else -1."""
-    ...
+    """Return 0 or 1 if a player has won, else -1.
+
+    A player wins by claiming 5 stones total or 3 consecutive stones.
+    Only one player can win (turns alternate, so both can't cross the threshold
+    in the same step), but we check both to keep the function standalone.
+    """
+    for p in range(N_PLAYERS):
+        owns = state.claimed == p
+        if owns.sum() >= 5:
+            return p
+        if np.any(owns[:-2] & owns[1:-1] & owns[2:]):
+            return p
+    return -1
+
+
+def is_terminal(state: GameState) -> bool:
+    """True iff some player has won (5 stones total or 3 adjacent)."""
+    return winner(state) != -1

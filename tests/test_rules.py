@@ -11,8 +11,10 @@ from schotten_totten.game.rules import (
     can_claim,
     decode_action,
     encode_action,
+    is_terminal,
     legal_action_mask,
     step,
+    winner,
 )
 from schotten_totten.game.state import GameState
 
@@ -349,3 +351,62 @@ def test_auto_claim_directly_claims_for_current_player():
     s.current_player = 1
     auto_claim(s)
     assert s.claimed[4] == 1
+
+
+# --- winner + is_terminal ---------------------------------------------------
+
+def test_winner_fresh_game():
+    s = GameState.new_game(seed=0)
+    assert winner(s) == -1
+    assert not is_terminal(s)
+
+
+def test_winner_five_stones_player0():
+    s = _empty_state()
+    s.claimed[[0, 2, 4, 6, 8]] = 0
+    assert winner(s) == 0
+    assert is_terminal(s)
+
+
+def test_winner_five_stones_player1():
+    s = _empty_state()
+    s.claimed[[1, 3, 5, 7, 0]] = 1
+    assert winner(s) == 1
+    assert is_terminal(s)
+
+
+def test_winner_three_adjacent_player0():
+    s = _empty_state()
+    s.claimed[[3, 4, 5]] = 0
+    assert winner(s) == 0
+
+
+def test_winner_three_adjacent_at_start():
+    s = _empty_state()
+    s.claimed[[0, 1, 2]] = 1
+    assert winner(s) == 1
+
+
+def test_winner_three_adjacent_at_end():
+    s = _empty_state()
+    s.claimed[[6, 7, 8]] = 0
+    assert winner(s) == 0
+
+
+def test_winner_four_stones_no_adjacent_cluster():
+    s = _empty_state()
+    s.claimed[[0, 2, 4, 6]] = 0  # 4 stones, no group of 3 consecutive
+    assert winner(s) == -1
+    assert not is_terminal(s)
+
+
+def test_winner_two_adjacent_not_enough():
+    s = _empty_state()
+    s.claimed[[4, 5]] = 0
+    assert winner(s) == -1
+
+
+def test_winner_four_stones_with_adjacent_cluster():
+    s = _empty_state()
+    s.claimed[[1, 2, 3, 7]] = 0  # 4 stones, but {1,2,3} is adjacent
+    assert winner(s) == 0
