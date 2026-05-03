@@ -1,9 +1,11 @@
 """Pure-function rules engine. All functions take a GameState; step() mutates it."""
 from __future__ import annotations
 
+from itertools import combinations
+
 import numpy as np
 
-from .cards import FORMATION_SIZE, HAND_SIZE, N_STONES
+from .cards import FORMATION_SIZE, HAND_SIZE, N_STONES, formation_strength
 from .state import GameState
 
 # Action encoding: a single int in [0, N_STONES * HAND_SIZE).
@@ -48,16 +50,73 @@ def step(state: GameState, action: int) -> None:
 def can_claim(state: GameState, stone_idx: int, player: int) -> bool:
     """Brute-force claim check: is `player`'s side at `stone_idx` provably best?
 
-    Enumerates every 3-card formation the opponent could still form using
-    (deck remainder) ∪ (opponent hand) ∪ (cards already on opponent's side of this stone).
-    Returns True iff our completed formation strictly beats the opponent's best possible.
+    Preconditions: the stone must be unclaimed and the player's side must be
+    complete (3 cards). Returns False if either fails (so callers can ask freely).
+
+    Opponent's hypothetical formation is built by taking the cards already on
+    their side of this stone as fixed, and filling the remaining slots from
+    (deck remainder) ∪ (opponent hand). We claim iff for every such completion
+    our (type, sum) strictly beats theirs, with one wrinkle:
+      * If the opponent's side is also complete, ties go to whoever completed
+        first per `completed_at`.
+      * If the opponent's side is incomplete, any tying completion would happen
+        in the future (turn > our completed_at), so ties favor us automatically.
 
     Notes:
         * Brute force for correctness; ~O(C(pool, k)) with pool <= ~50, k <= 3.
         * TODO: optimize by checking formation types top-down against the candidate pool.
           Expected speedup: ~100x. Matters once self-play RL is running.
     """
-    ...
+    if state.claimed[stone_idx] != -1:
+        return False
+    if state.stone_fill[stone_idx, player] != FORMATION_SIZE:
+        return False
+
+    opp = 1 - player
+    our_strength = formation_strength(state.stones[stone_idx, player])
+    our_completed = int(state.completed_at[stone_idx, player])
+
+    opp_fill = int(state.stone_fill[stone_idx, opp])
+
+    # Opponent's side is also complete: their formation is fixed, just compare.
+    if opp_fill == FORMATION_SIZE:
+        opp_strength = formation_strength(state.stones[stone_idx, opp])
+        if our_strength > opp_strength:
+            return True
+        if our_strength == opp_strength:
+            opp_completed = int(state.completed_at[stone_idx, opp])
+            return our_completed < opp_completed
+        return False
+
+    # Opponent's side is incomplete: enumerate all completions from the pool.
+    fixed_cards = state.stones[stone_idx, opp, :opp_fill]  # (opp_fill, 2)
+    needed = FORMATION_SIZE - opp_fill
+
+    deck_remainder = state.deck[state.deck_ptr :]
+    opp_hand = state.hands[opp]
+    opp_hand_nonempty = opp_hand[opp_hand[:, 0] != -1]
+    pool = (
+        np.vstack([deck_remainder, opp_hand_nonempty])
+        if len(opp_hand_nonempty) > 0
+        else deck_remainder
+    )
+
+    # Not enough cards left for the opponent to complete: we win automatically.
+    if len(pool) < needed:
+        return True
+
+    # Any completion that meets or beats us would either beat us outright or
+    # complete after us (so we'd still claim on tie). The check is:
+    #   we fail iff some completion strictly exceeds our strength.
+    for combo_idx in combinations(range(len(pool)), needed):
+        completion = pool[list(combo_idx)]
+        candidate = (
+            np.vstack([fixed_cards, completion]) if opp_fill > 0 else completion
+        )
+        if formation_strength(candidate) > our_strength:
+            return False
+
+    return True
 
 
 def auto_claim(state: GameState) -> None:

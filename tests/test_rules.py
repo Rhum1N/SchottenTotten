@@ -1,11 +1,12 @@
-"""Unit tests for rules.py — action encoding and legal-action mask."""
+"""Unit tests for rules.py — action encoding, legal mask, claim check."""
 from __future__ import annotations
 
 import numpy as np
 
-from schotten_totten.game.cards import FORMATION_SIZE, HAND_SIZE, N_STONES
+from schotten_totten.game.cards import FORMATION_SIZE, HAND_SIZE, N_CARDS, N_STONES
 from schotten_totten.game.rules import (
     N_ACTIONS,
+    can_claim,
     decode_action,
     encode_action,
     legal_action_mask,
@@ -111,3 +112,127 @@ def test_mask_layout_matches_2d_reshape():
     for stone_idx in range(N_STONES):
         for h in range(HAND_SIZE):
             assert grid[stone_idx, h] == mask[encode_action(stone_idx, h)]
+
+
+# --- can_claim --------------------------------------------------------------
+
+def _empty_state() -> GameState:
+    """Fresh state with everything cleared. Use _place / _set_pool to fill in."""
+    s = GameState.new_game(seed=0)
+    s.hands[:] = -1
+    s.stones[:] = -1
+    s.stone_fill[:] = 0
+    s.completed_at[:] = -1
+    s.claimed[:] = -1
+    s.deck[:] = -1
+    s.deck_ptr = N_CARDS  # empty deck by default
+    return s
+
+
+def _place(state: GameState, stone: int, player: int, cards, turn_completed: int | None = None) -> None:
+    """Place a list of (color, value) cards on player's side of `stone`."""
+    arr = np.array(cards, dtype=np.int8)
+    n = len(arr)
+    state.stones[stone, player, :n] = arr
+    state.stone_fill[stone, player] = n
+    if n == FORMATION_SIZE and turn_completed is not None:
+        state.completed_at[stone, player] = turn_completed
+
+
+def _set_pool(state: GameState, deck_cards=(), opp_hand=()) -> None:
+    """Define the candidate pool: deck remainder cards + opponent hand cards."""
+    if deck_cards:
+        deck_arr = np.array(deck_cards, dtype=np.int8).reshape(-1, 2)
+        n = len(deck_arr)
+        state.deck[N_CARDS - n :] = deck_arr
+        state.deck_ptr = N_CARDS - n
+    if opp_hand:
+        hand_arr = np.array(opp_hand, dtype=np.int8).reshape(-1, 2)
+        state.hands[1, : len(hand_arr)] = hand_arr
+
+
+def test_can_claim_false_if_already_claimed():
+    s = _empty_state()
+    _place(s, 0, 0, [(0, 7), (0, 8), (0, 9)], turn_completed=5)
+    s.claimed[0] = 0
+    assert not can_claim(s, 0, 0)
+
+
+def test_can_claim_false_if_our_side_incomplete():
+    s = _empty_state()
+    _place(s, 0, 0, [(0, 7), (0, 8)])
+    assert not can_claim(s, 0, 0)
+
+
+def test_can_claim_clear_win_with_empty_pool():
+    # Wedge in red 7-8-9 vs no cards available to opponent.
+    s = _empty_state()
+    _place(s, 0, 0, [(0, 7), (0, 8), (0, 9)], turn_completed=5)
+    assert can_claim(s, 0, 0)
+
+
+def test_can_claim_clear_loss_when_pool_can_form_wedge():
+    # Our weak host (sum 7) vs a green 7-8-9 sitting in the deck.
+    s = _empty_state()
+    _place(s, 0, 0, [(0, 1), (1, 2), (2, 4)], turn_completed=5)  # HOST 7
+    _set_pool(s, deck_cards=[(3, 7), (3, 8), (3, 9)])
+    assert not can_claim(s, 0, 0)
+
+
+def test_can_claim_tie_with_incomplete_opp_we_win():
+    # Both sides could be PHALANX of 1s — but opp would complete after us.
+    s = _empty_state()
+    _place(s, 0, 0, [(0, 1), (1, 1), (2, 1)], turn_completed=5)
+    _set_pool(s, deck_cards=[(3, 1), (4, 1), (5, 1)])
+    assert can_claim(s, 0, 0)
+
+
+def test_can_claim_tie_both_complete_we_completed_first():
+    s = _empty_state()
+    _place(s, 0, 0, [(0, 1), (1, 1), (2, 1)], turn_completed=5)
+    _place(s, 0, 1, [(3, 1), (4, 1), (5, 1)], turn_completed=8)
+    assert can_claim(s, 0, 0)
+
+
+def test_can_claim_tie_both_complete_opp_completed_first():
+    s = _empty_state()
+    _place(s, 0, 0, [(0, 1), (1, 1), (2, 1)], turn_completed=8)
+    _place(s, 0, 1, [(3, 1), (4, 1), (5, 1)], turn_completed=5)
+    assert not can_claim(s, 0, 0)
+
+
+def test_can_claim_pool_too_small_to_complete():
+    # Opp has 0 cards on stone, only 2 cards reachable — can never make 3.
+    s = _empty_state()
+    _place(s, 0, 0, [(0, 1), (0, 2), (0, 3)], turn_completed=5)
+    _set_pool(s, deck_cards=[(0, 4), (0, 5)])
+    assert can_claim(s, 0, 0)
+
+
+def test_can_claim_uses_opp_already_placed_cards():
+    # Opp has green 4-5 down; one card in deck (green 6) completes a WEDGE that beats our SKIRMISH.
+    s = _empty_state()
+    _place(s, 0, 0, [(0, 1), (1, 2), (2, 3)], turn_completed=5)  # SKIRMISH 6
+    _place(s, 0, 1, [(3, 4), (3, 5)])
+    _set_pool(s, deck_cards=[(3, 6)])
+    assert not can_claim(s, 0, 0)
+
+
+def test_can_claim_pool_includes_opp_hand():
+    # Same scenario, but the completing card is in opp's hand instead of the deck.
+    s = _empty_state()
+    _place(s, 0, 0, [(0, 1), (1, 2), (2, 3)], turn_completed=5)
+    _place(s, 0, 1, [(3, 4), (3, 5)])
+    _set_pool(s, opp_hand=[(3, 6)])
+    assert not can_claim(s, 0, 0)
+
+
+def test_can_claim_strong_formation_beats_any_completion():
+    # Our WEDGE 24 in red. Opp has nothing, full pool of stronger-looking cards
+    # but a wedge needs same color AND consecutive — pool has no such triple.
+    s = _empty_state()
+    _place(s, 0, 0, [(0, 7), (0, 8), (0, 9)], turn_completed=5)  # WEDGE 24
+    # Pool: 9s of every other color. Best opp could form: PHALANX of 9s (sum 27)
+    # which is type 3 vs our type 4 — we still beat them.
+    _set_pool(s, deck_cards=[(1, 9), (2, 9), (3, 9), (4, 9), (5, 9)])
+    assert can_claim(s, 0, 0)
