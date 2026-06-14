@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from gymnasium.utils.env_checker import check_env
 
 from schotten_totten.agents.random_agent import RandomAgent
@@ -76,3 +77,48 @@ def test_seat_randomization_varies():
         env.reset(seed=s)
         seats.add(env.learner_seat)
     assert seats == {0, 1}
+
+
+# ---------------------------------------------------------------------------
+# reward modes
+# ---------------------------------------------------------------------------
+
+def test_invalid_reward_mode_raises():
+    with pytest.raises(ValueError):
+        SchottenTottenEnv(opponent=RandomAgent(seed=0), reward_mode="bogus")
+
+
+def test_claims_mode_rewards_are_nonneg_and_total_equals_stones_claimed():
+    env = SchottenTottenEnv(opponent=RandomAgent(seed=0), reward_mode="claims")
+    rng = np.random.default_rng(0)
+    for ep_seed in range(8):
+        env.reset(seed=ep_seed)
+        terminated = False
+        total = 0.0
+        while not terminated:
+            legal = np.flatnonzero(env.action_masks())
+            _, reward, terminated, _, _ = env.step(int(rng.choice(legal)))
+            assert reward >= 0.0  # claims are monotonic
+            total += reward
+        # total claim reward equals the number of stones the learner ended up owning
+        learner_stones = int((env.state.claimed == env.learner_seat).sum())
+        assert total == float(learner_stones)
+
+
+def test_claims_mode_can_give_midgame_reward():
+    # Unlike sparse, claims mode can return a positive reward before terminal.
+    env = SchottenTottenEnv(opponent=RandomAgent(seed=0), reward_mode="claims")
+    rng = np.random.default_rng(1)
+    saw_positive_nonterminal = False
+    for ep_seed in range(30):
+        env.reset(seed=ep_seed)
+        terminated = False
+        while not terminated:
+            legal = np.flatnonzero(env.action_masks())
+            _, reward, terminated, _, _ = env.step(int(rng.choice(legal)))
+            if reward > 0.0 and not terminated:
+                saw_positive_nonterminal = True
+                break
+        if saw_positive_nonterminal:
+            break
+    assert saw_positive_nonterminal

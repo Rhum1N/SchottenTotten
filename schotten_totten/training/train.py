@@ -47,29 +47,41 @@ def train(
     n_epochs: int = 10,
     gamma: float = 0.99,
     ent_coef: float = 0.0,
+    reward_mode: str = "sparse",
+    init_from: str | None = None,
     tensorboard: bool = False,
     verbose: int = 1,
 ):
-    """Train one model and return (model, info dict with before/after win rate)."""
-    env = SchottenTottenEnv(opponent=make_opponent(opponent_name, seed=seed))
+    """Train one model and return (model, info dict with before/after win rate).
+
+    If `init_from` is a checkpoint path, training continues from it (phase 2 of
+    the curriculum) with the (possibly different) `reward_mode` env; otherwise a
+    fresh model is created.
+    """
+    env = SchottenTottenEnv(
+        opponent=make_opponent(opponent_name, seed=seed), reward_mode=reward_mode
+    )
 
     run_dir = Path(out_dir) / run_name
     tb_log = str(run_dir / "tb") if tensorboard else None
 
-    model = MaskablePPO(
-        "MlpPolicy",
-        env,
-        policy_kwargs={"net_arch": list(net_arch)},
-        n_steps=n_steps,
-        batch_size=batch_size,
-        learning_rate=learning_rate,
-        n_epochs=n_epochs,
-        gamma=gamma,
-        ent_coef=ent_coef,
-        seed=seed,
-        tensorboard_log=tb_log,
-        verbose=verbose,
-    )
+    if init_from is not None:
+        model = MaskablePPO.load(init_from, env=env, tensorboard_log=tb_log)
+    else:
+        model = MaskablePPO(
+            "MlpPolicy",
+            env,
+            policy_kwargs={"net_arch": list(net_arch)},
+            n_steps=n_steps,
+            batch_size=batch_size,
+            learning_rate=learning_rate,
+            n_epochs=n_epochs,
+            gamma=gamma,
+            ent_coef=ent_coef,
+            seed=seed,
+            tensorboard_log=tb_log,
+            verbose=verbose,
+        )
 
     # Fresh opponent instance for eval, seeded apart from the training opponent.
     eval_opponent = make_opponent(opponent_name, seed=seed + 10_000)
@@ -82,7 +94,8 @@ def train(
     model.save(model_path)
 
     print(
-        f"win rate vs {opponent_name}: before={before:.3f} after={after:.3f} "
+        f"[{reward_mode}] win rate vs {opponent_name}: "
+        f"before={before:.3f} after={after:.3f} "
         f"({total_timesteps} steps) -> {model_path}"
     )
     return model, {"before": before, "after": after, "model_path": str(model_path)}
@@ -101,6 +114,8 @@ def _parse_args():
     p.add_argument("--n-epochs", type=int, default=10)
     p.add_argument("--gamma", type=float, default=0.99)
     p.add_argument("--ent-coef", type=float, default=0.0)
+    p.add_argument("--reward", choices=["sparse", "claims"], default="sparse")
+    p.add_argument("--init-from", default=None, help="checkpoint to continue from")
     p.add_argument("--tensorboard", action="store_true")
     return p.parse_args()
 
@@ -119,5 +134,7 @@ if __name__ == "__main__":
         n_epochs=args.n_epochs,
         gamma=args.gamma,
         ent_coef=args.ent_coef,
+        reward_mode=args.reward,
+        init_from=args.init_from,
         tensorboard=args.tensorboard,
     )
