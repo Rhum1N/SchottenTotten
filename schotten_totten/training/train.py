@@ -43,6 +43,10 @@ def train(
     n_eval_games: int = 100,
     n_steps: int = 2048,
     batch_size: int = 64,
+    learning_rate: float = 3e-4,
+    n_epochs: int = 10,
+    gamma: float = 0.99,
+    ent_coef: float = 0.0,
     tensorboard: bool = False,
     verbose: int = 1,
 ):
@@ -58,6 +62,10 @@ def train(
         policy_kwargs={"net_arch": list(net_arch)},
         n_steps=n_steps,
         batch_size=batch_size,
+        learning_rate=learning_rate,
+        n_epochs=n_epochs,
+        gamma=gamma,
+        ent_coef=ent_coef,
         seed=seed,
         tensorboard_log=tb_log,
         verbose=verbose,
@@ -89,6 +97,10 @@ def _parse_args():
     p.add_argument("--run-name", default="ppo_vs_random")
     p.add_argument("--out-dir", default="runs")
     p.add_argument("--eval-games", type=int, default=100)
+    p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--n-epochs", type=int, default=10)
+    p.add_argument("--gamma", type=float, default=0.99)
+    p.add_argument("--ent-coef", type=float, default=0.0)
     p.add_argument("--tensorboard", action="store_true")
     return p.parse_args()
 
@@ -103,5 +115,9 @@ if __name__ == "__main__":
         run_name=args.run_name,
         out_dir=args.out_dir,
         n_eval_games=args.eval_games,
+        learning_rate=args.lr,
+        n_epochs=args.n_epochs,
+        gamma=args.gamma,
+        ent_coef=args.ent_coef,
         tensorboard=args.tensorboard,
     )
