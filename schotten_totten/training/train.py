@@ -16,7 +16,7 @@ from ..agents.base import Agent
 from ..agents.heuristic import HeuristicAgent
 from ..agents.random_agent import RandomAgent
 from ..agents.sb3_agent import SB3Agent
-from ..arena.runner import play_game
+from ..arena.tournament import play_match
 from .env import SchottenTottenEnv
 
 
@@ -29,19 +29,8 @@ def make_opponent(name: str, seed: int | None = None) -> Agent:
 
 
 def evaluate(model, opponent: Agent, n_games: int = 100, seed: int = 0) -> float:
-    """Win rate of `model` vs `opponent` over n_games, alternating seats.
-
-    Seats alternate so first-move advantage doesn't bias the estimate: on even
-    games the model is player 0, on odd games player 1.
-    """
-    agent = SB3Agent(model, deterministic=True)
-    wins = 0
-    for i in range(n_games):
-        if i % 2 == 0:
-            wins += play_game(agent, opponent, seed=seed + i) == 0
-        else:
-            wins += play_game(opponent, agent, seed=seed + i) == 1
-    return wins / n_games
+    """Win rate of `model` (deterministic) vs `opponent` over n_games."""
+    return play_match(SB3Agent(model, deterministic=True), opponent, n_games, seed)
 
 
 def train(
