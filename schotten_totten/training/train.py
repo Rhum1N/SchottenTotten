@@ -1,0 +1,118 @@
+"""Train a MaskablePPO agent against a fixed opponent.
+
+Slice 4 milestone: does the pipeline actually learn? Trains a policy, saves a
+checkpoint, and reports win rate vs the (fixed) opponent before and after
+training. The inline eval here is deliberately crude (just vs the training
+opponent); the richer harness — multiple opponents, head-to-head — is slice 5.
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from sb3_contrib import MaskablePPO
+
+from ..agents.base import Agent
+from ..agents.heuristic import HeuristicAgent
+from ..agents.random_agent import RandomAgent
+from ..agents.sb3_agent import SB3Agent
+from ..arena.runner import play_game
+from .env import SchottenTottenEnv
+
+
+def make_opponent(name: str, seed: int | None = None) -> Agent:
+    if name == "random":
+        return RandomAgent(seed=seed)
+    if name == "heuristic":
+        return HeuristicAgent()
+    raise ValueError(f"unknown opponent {name!r} (expected 'random' or 'heuristic')")
+
+
+def evaluate(model, opponent: Agent, n_games: int = 100, seed: int = 0) -> float:
+    """Win rate of `model` vs `opponent` over n_games, alternating seats.
+
+    Seats alternate so first-move advantage doesn't bias the estimate: on even
+    games the model is player 0, on odd games player 1.
+    """
+    agent = SB3Agent(model, deterministic=True)
+    wins = 0
+    for i in range(n_games):
+        if i % 2 == 0:
+            wins += play_game(agent, opponent, seed=seed + i) == 0
+        else:
+            wins += play_game(opponent, agent, seed=seed + i) == 1
+    return wins / n_games
+
+
+def train(
+    total_timesteps: int = 200_000,
+    opponent_name: str = "random",
+    net_arch: tuple[int, ...] = (256, 256),
+    seed: int = 0,
+    run_name: str = "ppo_vs_random",
+    out_dir: str = "runs",
+    n_eval_games: int = 100,
+    n_steps: int = 2048,
+    batch_size: int = 64,
+    tensorboard: bool = False,
+    verbose: int = 1,
+):
+    """Train one model and return (model, info dict with before/after win rate)."""
+    env = SchottenTottenEnv(opponent=make_opponent(opponent_name, seed=seed))
+
+    run_dir = Path(out_dir) / run_name
+    tb_log = str(run_dir / "tb") if tensorboard else None
+
+    model = MaskablePPO(
+        "MlpPolicy",
+        env,
+        policy_kwargs={"net_arch": list(net_arch)},
+        n_steps=n_steps,
+        batch_size=batch_size,
+        seed=seed,
+        tensorboard_log=tb_log,
+        verbose=verbose,
+    )
+
+    # Fresh opponent instance for eval, seeded apart from the training opponent.
+    eval_opponent = make_opponent(opponent_name, seed=seed + 10_000)
+    before = evaluate(model, eval_opponent, n_games=n_eval_games, seed=seed)
+    model.learn(total_timesteps=total_timesteps)
+    after = evaluate(model, eval_opponent, n_games=n_eval_games, seed=seed)
+
+    run_dir.mkdir(parents=True, exist_ok=True)
+    model_path = run_dir / "model.zip"
+    model.save(model_path)
+
+    print(
+        f"win rate vs {opponent_name}: before={before:.3f} after={after:.3f} "
+        f"({total_timesteps} steps) -> {model_path}"
+    )
+    return model, {"before": before, "after": after, "model_path": str(model_path)}
+
+
+def _parse_args():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--timesteps", type=int, default=200_000)
+    p.add_argument("--opponent", choices=["random", "heuristic"], default="random")
+    p.add_argument("--net-arch", type=int, nargs="+", default=[256, 256])
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--run-name", default="ppo_vs_random")
+    p.add_argument("--out-dir", default="runs")
+    p.add_argument("--eval-games", type=int, default=100)
+    p.add_argument("--tensorboard", action="store_true")
+    return p.parse_args()
+
+
+if __name__ == "__main__":
+    args = _parse_args()
+    train(
+        total_timesteps=args.timesteps,
+        opponent_name=args.opponent,
+        net_arch=tuple(args.net_arch),
+        seed=args.seed,
+        run_name=args.run_name,
+        out_dir=args.out_dir,
+        n_eval_games=args.eval_games,
+        tensorboard=args.tensorboard,
+    )
